@@ -1,0 +1,5 @@
+bizinfo:
+  key: B18O84
+  api_url_env: BIZINFO_API_URL
+kstartup:
+  ongoing_url: https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do
