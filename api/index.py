@@ -8,4 +8,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "src"))
 
-from scripts.web_app_phase3 import Handler as handler  # Vercel Python runtime entrypoint
+from scripts.web_app_phase3 import Handler
+
+
+class handler(Handler):
+    """Vercel Python runtime entrypoint."""
+
+    pass
