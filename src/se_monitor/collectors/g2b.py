@@ -4,7 +4,30 @@ import os
 import re
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from se_monitor.models import Notice
+
+
+def _load_local_env():
+    """Load local .env for CLI/local server runs without printing secrets.
+
+    Deployed environments should still use platform-managed env vars.
+    """
+    env_path = Path(__file__).resolve().parents[3] / '.env'
+    if not env_path.exists():
+        return
+    for raw in env_path.read_text(errors='ignore').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_local_env()
 
 BASE_URL = 'https://apis.data.go.kr/1230000/ad/BidPublicInfoService'
 OPERATIONS = {
@@ -17,6 +40,8 @@ OPERATIONS = {
 
 AI_TERMS = ['AI', '인공지능', '지능형', '챗봇', '알고리즘', 'RAG', '머신러닝', '딥러닝']
 STOPWORDS = set('나라 장터 나라장터 조달 조달청 관련 찾아줘 찾아 줘 검색 내역 도입 입찰 계약 구매 공공 에서 정보 사업 공고 기한 기한이 마감 마감일 지나지 않은 않 지나 지난 안지난 남은 종료 종료된 진행중 접수중 현재 유효 으로 로 와 과 을 를 은 는 이 가 의 도 만 연계 연계한 연관 연결 활용 기반'.split())
+STRUCTURED_FILTER_TERMS = set('계약방법 계약방식 입찰방법 공고일반 입찰방식 낙찰방법 계약구분 국제입찰구분 재입찰여부 수요기관 공사현장 공사기간 상생결제여부 wto품목번호'.split())
+STRUCTURED_FILTER_VALUES = set('일반경쟁 제한경쟁 지명경쟁 수의계약 일반경쟁계약 제한경쟁계약 지명경쟁계약 수의 계약 전자입찰 수기입찰 적격심사제 협상에의한계약 총액계약 단가계약 국내입찰 국제입찰 재입찰허용 재입찰불허 허용 불허 건설공사 전문공사 정보통신용역 예 아니오'.split())
 
 
 def _service_key():
@@ -51,7 +76,14 @@ def _keyword_groups(criteria):
     if any(w.lower() in ('ai','인공지능') for w in words) or re.search(r'(?<![a-z])ai(?:관련|사업|도입|기반)?(?![a-z])', compact) or '인공지능' in compact:
         groups.append(AI_TERMS)
     for w in words:
+        compact_w = w.replace(' ', '')
         if len(w) <= 1 or w in STOPWORDS:
+            continue
+        if w in STRUCTURED_FILTER_TERMS or compact_w in {t.replace(' ', '') for t in STRUCTURED_FILTER_TERMS}:
+            continue
+        if w in STRUCTURED_FILTER_VALUES or compact_w in {t.replace(' ', '') for t in STRUCTURED_FILTER_VALUES}:
+            continue
+        if compact_w.endswith('인') and compact_w[:-1] in {t.replace(' ', '') for t in STRUCTURED_FILTER_VALUES}:
             continue
         if w.lower() == 'ai' or w == '인공지능':
             continue
@@ -151,12 +183,24 @@ def _notice_from_bid(item, kind='bid'):
     amount = _pick(item, 'asignBdgtAmt', 'presmptPrce')
     if amount and re.fullmatch(r'\d+', amount):
         amount = f"{int(amount):,}원"
+    structured_parts = [
+        ('입찰방식', _pick(item, 'bidMethdNm')),
+        ('낙찰방법', _pick(item, 'sucsfbidMthdNm')),
+        ('계약방법', _pick(item, 'cntrctCnclsMthdNm')),
+        ('계약구분', _pick(item, 'cntrctCnclsStleNm', 'cntrctTyNm')),
+        ('국제입찰구분', _pick(item, 'intrbidYn', 'intrntnlBidYn')),
+        ('재입찰여부', _pick(item, 'rbidPermsnYn', 'rbidYn')),
+        ('수요기관', _pick(item, 'dminsttNm', 'dmndInsttNm')),
+        ('WTO품목번호/공사종류', _pick(item, 'wtoPrdctCd', 'wtoPrdctNo', 'cstrnWorkTypeNm', 'indstrytyNm', 'prdctClsfcNoNm')),
+        ('공사현장', _pick(item, 'cstrnWorkRgnNm', 'workPlcNm', 'workSiteNm')),
+        ('공사기간', _pick(item, 'cstrnTerm', 'workPrd', 'cstrnPrd')),
+        ('상생결제여부', _pick(item, 'smesBeneYn', 'winwinPaymntYn', 'smbsYn')),
+    ]
     summary = ' / '.join(x for x in [
         '나라장터 입찰공고 API 수집',
-        _pick(item, 'bsnsDivNm', 'bidMethdNm', 'cntrctCnclsMthdNm'),
         amount,
-        _pick(item, 'dminsttNm', 'ntceInsttNm'),
-        _pick(item, 'indstrytyNm', 'prdctClsfcNoNm'),
+        _pick(item, 'ntceInsttNm'),
+        *[f'{label}: {value}' for label, value in structured_parts if value],
     ] if x)
     return Notice(source='g2b', source_id=f'g2b-{kind}-{no}-{ord_no}', title=title, url=url, organization=org, category='나라장터 입찰공고', summary=summary, published_at=pub, application_period=close, tags=['나라장터 G2B','입찰공고','조달청'])
 

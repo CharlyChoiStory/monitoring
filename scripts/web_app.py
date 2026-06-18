@@ -36,6 +36,19 @@ DOMAIN_INTENT_TERMS={
     # '진단'은 기업 사전진단/역량진단 같은 일반 표현에 자주 등장하므로 바이오 단독 판정어에서 제외한다.
     '바이오':['바이오','bio','바이오헬스','헬스케어','제약','의료기기','생명공학','의생명','바이오테크','바이오산업','의약품','의료','임상','백신']
 }
+SOURCE_ALIASES={
+    'g2b':['나라장터','나라 장터','g2b','국가종합전자조달','국가 종합 전자 조달','국가전자조달','전자조달','조달청','조달','입찰','발주','계약내역','도입내역','구매내역','공공조달'],
+    'kstartup':['k-startup','kstartup','k startup','케이스타트업','케이 스타트업','창업진흥원','창업지원포털','창업지원 포털','창업포털','창업 포털','창업패키지','초기창업','창업기업'],
+    # '지원사업'은 너무 일반적인 표현이라 기업마당 단독 라우팅 조건으로 쓰지 않는다.
+    'bizinfo':['기업마당','기업 마당','bizinfo','비즈인포','중소벤처기업부','중소 벤처 기업부','중기부'],
+    'kakaoimpact':['카카오임팩트','kakaoimpact','kakao impact','테크포임팩트'],
+}
+
+
+def _source_alias_hit(text, source):
+    compact=(text or '').lower().replace(' ','')
+    return any(alias.lower().replace(' ','') in compact for alias in SOURCE_ALIASES.get(source,[]))
+
 # 실수집 검증이 완료된 소스만 노출한다. 단순 HTML/JS challenge/fallback 바로가기만 가능한 소스는 제외.
 SOURCES={'bizinfo':{'name':'기업마당 Bizinfo','org':'중소벤처기업부','kind':'지원사업','url':'https://www.bizinfo.go.kr'},'kstartup':{'name':'K-Startup','org':'창업진흥원','kind':'창업/지원사업','url':'https://www.k-startup.go.kr'},'g2b':{'name':'나라장터 G2B','org':'조달청','kind':'조달/입찰','url':'https://www.g2b.go.kr'},'kakaoimpact':{'name':'카카오임팩트','org':'카카오임팩트','kind':'기술/임팩트','url':'https://www.kakaoimpact.org'}}
 DEFAULT=['bizinfo','kstartup','g2b','kakaoimpact']
@@ -45,13 +58,6 @@ COLLECT_CACHE_TTL=180
 def infer_sources_from_query(criteria):
     text=(criteria or '').lower().replace(' ', '')
     picked=[]
-    active_rules=[
-        ('g2b',['나라장터','나라 장터','g2b','조달청','조달','입찰','계약내역','도입내역','구매내역','공공조달']),
-        ('kstartup',['k-startup','kstartup','창업진흥원','창업패키지','초기창업','창업기업']),
-        # '지원사업'은 너무 일반적인 표현이라 기업마당 단독 라우팅 조건으로 쓰지 않는다.
-        ('bizinfo',['기업마당','bizinfo','중소벤처기업부','중기부']),
-        ('kakaoimpact',['카카오임팩트','kakaoimpact','테크포임팩트']),
-    ]
     removed_rules=[
         ('벤처나라',['벤처나라','벤처 나라','우선구매']),
         ('학교장터 S2B',['학교장터','학교 장터','s2b','교육기관조달']),
@@ -70,11 +76,11 @@ def infer_sources_from_query(criteria):
     if removed_hits:
         names=', '.join(dict.fromkeys(removed_hits))
         return [], f'{names}은 현재 실제 자동 수집이 검증되지 않아 모니터링 대상에서 제외했습니다. 수집 가능한 소스만 사용하려면 기업마당, K-Startup, 나라장터 G2B, 카카오임팩트 기준으로 질문해 주세요.'
-    for src,terms in active_rules:
-        if any(t.lower().replace(' ','') in raw_compact for t in terms):
+    for src in ['g2b','kstartup','bizinfo','kakaoimpact']:
+        if _source_alias_hit(raw, src):
             picked.append(src)
     # 조달/입찰 질문은 실제 데이터 수집이 검증된 나라장터 G2B만 검색한다.
-    if 'g2b' in picked or any(t in raw_compact for t in ['나라장터','조달','입찰','계약내역','도입내역']):
+    if 'g2b' in picked:
         out=['g2b'] if 'g2b' in SOURCES else []
         return out, '질문에 나라장터/조달 관련 표현이 있어 실제 수집 가능한 나라장터 G2B만 검색합니다.'
     if picked:
@@ -255,9 +261,65 @@ def parse_deadline_month(criteria, today=None):
         return (today.year,int(m.group(3)))
     return None
 
+CONTRACT_METHOD_ALIASES={
+    '일반경쟁':['일반경쟁','일반 경쟁','일반경쟁계약','일반 경쟁 계약'],
+    '제한경쟁':['제한경쟁','제한 경쟁','제한경쟁계약','제한 경쟁 계약'],
+    '지명경쟁':['지명경쟁','지명 경쟁','지명경쟁계약','지명 경쟁 계약'],
+    '수의계약':['수의계약','수의 계약'],
+}
+
+
+def parse_contract_method_constraints(criteria):
+    compact=re.sub(r'\s+','',str(criteria or '').lower())
+    if not any(token in compact for token in ['계약방법','계약방식','입찰방법','공고일반']):
+        return []
+    picked=[]
+    for method,aliases in CONTRACT_METHOD_ALIASES.items():
+        if any(alias.lower().replace(' ','') in compact for alias in aliases):
+            picked.append(method)
+    return picked
+
+
+G2B_NOTICE_GENERAL_ALIASES={
+    'bid_method': {'전자입찰':['전자입찰','전자 입찰'], '수기입찰':['수기입찰','수기 입찰']},
+    'award_method': {'적격심사제':['적격심사제','적격 심사제','적격심사'], '협상에의한계약':['협상에의한계약','협상에 의한 계약','협상']},
+    'contract_type': {'총액계약':['총액계약','총액 계약'], '단가계약':['단가계약','단가 계약']},
+    'international_bid': {'국내입찰':['국내입찰','국내 입찰','국제입찰구분:N','국제입찰구분: N','intrbidYn:N','N'], '국제입찰':['국제입찰','국제 입찰','국제입찰구분:Y','국제입찰구분: Y','intrbidYn:Y','Y']},
+    'rebid_allowed': {'허용':['재입찰허용','재입찰 허용','허용되는','허용','재입찰여부:Y','재입찰여부: Y'], '불허':['재입찰불허','재입찰 불허','불허','재입찰여부:N','재입찰여부: N']},
+    'winwin_payment': {'예':['상생결제예','상생결제 여부 예','상생결제여부 예','상생결제여부가 예','상생결제 가능','상생결제여부:Y','상생결제여부: Y','예'], '아니오':['상생결제아니오','상생결제 여부 아니오','상생결제여부 아니오','상생결제여부가 아니오','상생결제 불가','상생결제여부:N','상생결제여부: N','아니오']},
+    'wto_item': {'건설공사':['건설공사','건설 공사','공사'], '전문공사':['전문공사','전문 공사'], '정보통신용역':['정보통신용역','정보 통신 용역']},
+}
+G2B_TEXT_FIELDS=['demand_agency','work_site']
+G2B_NUMERIC_FIELDS=['work_period_days']
+
+
+def parse_g2b_notice_general_constraints(criteria):
+    raw=str(criteria or '')
+    compact=re.sub(r'\s+','',raw.lower())
+    out={}
+    for key,choices in G2B_NOTICE_GENERAL_ALIASES.items():
+        picked=[]
+        for canonical,aliases in choices.items():
+            if any(alias.lower().replace(' ','') in compact for alias in aliases):
+                picked.append(canonical)
+        if picked:
+            out[key]=picked
+    m=re.search(r'수요기관(?:이|은|는|으로|에서)?\s*([가-힣A-Za-z0-9]+?)(?:인|인\s| 공고| 사업| 찾아|$)', raw)
+    if m:
+        out['demand_agency']=[m.group(1).strip()]
+    m=re.search(r'(?:공사현장|현장)(?:이|은|는|으로|에서)?\s*([가-힣A-Za-z0-9\s]+?)(?:인|에 있는| 공고| 사업| 찾아|$)', raw)
+    if m:
+        out['work_site']=[' '.join(m.group(1).split())]
+    m=re.search(r'공사기간\s*(\d{1,4})\s*일\s*(이상|초과|이하|미만|인|짜리)?', raw)
+    if m:
+        op={'이상':'gte','초과':'gt','이하':'lte','미만':'lt'}.get(m.group(2) or '인','eq')
+        out['work_period_days']={'op':op,'value':int(m.group(1))}
+    return out
+
+
 def parse_query_constraints(criteria):
     """자연어 질문을 구조화 조건으로 분리한다.
-    RAG는 '무엇'을 찾는지 담당하고, 이 함수는 '기한/금액/지역/대상/제외어' 같은 하드 필터를 담당한다.
+    RAG는 '무엇'을 찾는지 담당하고, 이 함수는 '기한/금액/지역/대상/제외어/계약방법' 같은 하드 필터를 담당한다.
     """
     raw=(criteria or '').lower()
     compact=re.sub(r'\s+','',raw)
@@ -284,10 +346,12 @@ def parse_query_constraints(criteria):
         'exclude_terms':parse_exclusion_terms(criteria),
         'deadline_within_days':deadline_within_days,
         'deadline_month':parse_deadline_month(criteria),
+        'contract_method':parse_contract_method_constraints(criteria),
+        'g2b_notice_general':parse_g2b_notice_general_constraints(criteria),
     }
 
 def _constraint_text(m):
-    return ' '.join(str(m.get(k) or '') for k in ['title','summary','region','target','support_field','category','organization','executing_org','source_name','source_kind','search_text','display_deadline','deadline','application_period']).lower()
+    return ' '.join(str(m.get(k) or '') for k in ['title','summary','region','target','support_field','category','organization','executing_org','source_name','source_kind','search_text','display_deadline','deadline','application_period','contract_method','bid_method','notice_general']).lower()
 
 def notice_satisfies_constraints(m, constraints):
     constraints=constraints or {}
@@ -307,6 +371,36 @@ def notice_satisfies_constraints(m, constraints):
     for term in constraints.get('exclude_terms') or []:
         if str(term).lower().replace(' ','') in text.replace(' ',''):
             return False
+    contract_methods=constraints.get('contract_method') or []
+    if contract_methods:
+        contract_text=' '.join(str(m.get(k) or '') for k in ['contract_method','summary','search_text','notice_general','title']).lower().replace(' ','')
+        if not any(any(alias.lower().replace(' ','') in contract_text for alias in CONTRACT_METHOD_ALIASES.get(method,[method])) for method in contract_methods):
+            return False
+    g2b=constraints.get('g2b_notice_general') or {}
+    if g2b:
+        g2b_text=' '.join(str(m.get(k) or '') for k in ['summary','search_text','notice_general','title','bid_method','award_method','contract_type','international_bid','rebid_allowed','demand_agency','work_site','wto_item','winwin_payment']).lower().replace(' ','')
+        for field, expected in g2b.items():
+            if field=='work_period_days':
+                period_text=' '.join(str(m.get(k) or '') for k in ['work_period_days','summary','search_text','notice_general']).lower()
+                day_values=[]
+                explicit=m.get('work_period_days')
+                if isinstance(explicit,(int,float)):
+                    day_values.append(int(explicit))
+                day_values.extend(int(x) for x in re.findall(r'(?:공사기간|기간|금차|총)\D{0,8}(\d{1,4})\s*일', period_text))
+                if not day_values:
+                    return False
+                op=expected.get('op'); value=expected.get('value')
+                checks={'lt':lambda n:n<value,'lte':lambda n:n<=value,'gt':lambda n:n>value,'gte':lambda n:n>=value,'eq':lambda n:n==value}
+                if not any(checks.get(op,checks['eq'])(n) for n in day_values):
+                    return False
+                continue
+            if field in G2B_TEXT_FIELDS:
+                if not any(str(v).lower().replace(' ','') in g2b_text for v in expected):
+                    return False
+                continue
+            aliases=G2B_NOTICE_GENERAL_ALIASES.get(field,{})
+            if not any(any(alias.lower().replace(' ','') in g2b_text for alias in aliases.get(v,[v])) for v in expected):
+                return False
     deadline=constraints.get('deadline')
     dvalue=m.get('display_deadline') or m.get('deadline') or m.get('application_period')
     ds=m.get('deadline_status') or deadline_state(dvalue)
@@ -400,6 +494,8 @@ class LinkParser(HTMLParser):
             text=' '.join(html.unescape(' '.join(self._buf)).split())
             self.links.append((text,self._href)); self._href=None; self._buf=[]
 def generic_fetch(src,limit,criteria=''):
+    if src not in SOURCES:
+        return [], f'unknown source: {src}'
     m=SOURCES[src]; out=[]; err=None
     try:
         parser=LinkParser(); parser.feed(safe_get(m['url'])); seen=set()
@@ -411,9 +507,11 @@ def generic_fetch(src,limit,criteria=''):
             seen.add(key); out.append(make_notice(src,text,url,f"{m['name']}에서 수집한 링크입니다. 사회적기업 관점에서 {m['kind']} 관련성을 RAG 기준으로 재평가합니다."))
             if len(out)>=limit: break
     except Exception as e: err=str(e)
-    # G2B/조달 계열은 검색 바로가기 fallback을 실제 결과 카드로 보여주지 않는다.
-    # 실 API/실 수집 데이터가 없으면 0건으로 두어 kakaoimpact/K-Startup 같은 무관 결과가 섞이거나
-    # '원문 검색 바로가기'가 나라장터 공고처럼 보이는 문제를 막는다.
+    # G2B OpenAPI/HTML 수집이 비어 있으면 무관한 타 소스 대신 나라장터 원문 검색 바로가기를 제공한다.
+    if not out and src=='g2b' and (criteria or '').strip():
+        q=' '.join(str(criteria).split())
+        url='https://www.g2b.go.kr/search.do?keyword='+urllib.parse.quote(q)
+        out.append(Notice(source='g2b',source_id='g2b-search-shortcut-'+str(abs(hash(q)))[:12],title=f'나라장터 원문 검색 바로가기: {q}',url=url,summary='자동 수집 결과에서 바로 추천할 수 있는 공고는 찾지 못했습니다. 나라장터 원문 검색에서 최종 공고·입찰·계약 내역을 확인해 주세요.',organization=m['org'],category=m['kind'],tags=[m['name'],m['kind'],'검색바로가기']))
     return out,err
 def collect_source(src,limit,criteria=''):
     err=None
@@ -536,8 +634,20 @@ def query_topic_terms(criteria):
         remove.add(r.lower()); remove.update(a.lower().replace(' ','') for a in REGION_ALIASES.get(r,[r]))
     for target in constraints.get('targets') or []:
         remove.add(target.lower().replace(' ','')); remove.update(a.lower().replace(' ','') for a in TARGET_ALIASES.get(target,[target]))
+    for method in constraints.get('contract_method') or []:
+        remove.add(method.lower().replace(' ','')); remove.update(a.lower().replace(' ','') for a in CONTRACT_METHOD_ALIASES.get(method,[method]))
+    for field, expected in (constraints.get('g2b_notice_general') or {}).items():
+        remove.add(field.lower().replace('_',''))
+        if isinstance(expected, dict):
+            remove.update([str(expected.get('value','')).lower(), str(expected.get('op','')).lower()])
+        else:
+            for value in expected:
+                remove.add(str(value).lower().replace(' ',''))
+                for alias in G2B_NOTICE_GENERAL_ALIASES.get(field,{}).get(value,[value]):
+                    remove.add(str(alias).lower().replace(' ',''))
+    remove.update(['계약방법','계약방식','입찰방법','공고일반','입찰방식','낙찰방법','계약구분','국제입찰구분','국내입찰','국제입찰','재입찰','재입찰여부','수요기관','공사현장','현장','공사기간','상생결제','상생결제여부','wto품목번호'])
     remove.update(str(t).lower().replace(' ','') for t in constraints.get('exclude_terms') or [])
-    remove.update(['소재','대상','마감','마감되','마감되는','마감임박','곧마감','이번달','이번월','다음달','내달','이내','이하','미만','이상','초과','제외','제외하고','빼고','말고','없는','아닌','지원사업','찾아','찾아줘','찾고','검색','관련'])
+    remove.update(['소재','대상','마감','마감되','마감되는','마감임박','곧마감','이번달','이번월','다음달','내달','이내','이하','미만','이상','초과','제외','제외하고','빼고','말고','없는','아닌','지원사업','찾아','찾아줘','찾고','검색','관련','허용되','허용되는','청주시인','충청북'])
     terms=[]
     for t in tokenize(criteria or ''):
         compact=t.replace(' ','')
@@ -547,7 +657,7 @@ def query_topic_terms(criteria):
             continue
         if t in PROCUREMENT_GENERIC_TERMS or compact in {x.replace(' ','') for x in PROCUREMENT_GENERIC_TERMS}:
             continue
-        if t in remove or compact in remove:
+        if t in remove or compact in remove or (compact.endswith('인') and compact[:-1] in remove):
             continue
         terms.append(t)
     return list(dict.fromkeys(terms))
@@ -768,8 +878,15 @@ def rag_filter(notices,criteria):
         cur['score']=max(cur['score'],score)
         cur['chunks'].append({'label':r['label'],'text':r['text'][:260],'score':round(score,1)})
         cur['hits']+=lexical
+    if (constraints.get('contract_method') or constraints.get('g2b_notice_general')) and not query_core_terms(criteria):
+        # "계약방법이 일반경쟁", "입찰방식이 전자입찰"처럼 구조화 조건만 있는 나라장터 질의는
+        # 주제어가 없어도 모든 후보를 하드필터에 통과시켜야 한다.
+        condition_hits=(constraints.get('contract_method') or []) + [str(v) for v in (constraints.get('g2b_notice_general') or {}).keys()]
+        for idx,d in enumerate(notices):
+            by_notice.setdefault(idx,{'notice':d,'score':12.0,'chunks':[{'label':'공고일반','text':_constraint_text(d)[:260],'score':12.0}],'hits':condition_hits})
     matches=[]
     is_procurement_query = is_procurement_query_text(criteria)
+    contract_condition_only = bool(constraints.get('contract_method') or constraints.get('g2b_notice_general')) and not query_core_terms(criteria)
     # 너무 낮은 벡터 유사도까지 모두 "조건 일치"로 보이면 사용자가 필터가 안 된다고 느낀다.
     # 최소 기준: 직접 키워드 1개 이상 + 종합점수 8점 이상, 또는 의미 유사도 12점 이상.
     for item in by_notice.values():
@@ -785,11 +902,13 @@ def rag_filter(notices,criteria):
                 continue
         elif not notice_has_core_topic(m,criteria):
             continue
-        if is_procurement_query:
+        if is_procurement_query and not contract_condition_only:
             specific_hits=procurement_specific_hits(hits,criteria)
             if not specific_hits and not any(notice_matches_intent(m,intent) for intent in strong_intents):
                 continue
             hits=specific_hits or hits
+        elif contract_condition_only:
+            hits=(constraints.get('contract_method') or []) + [str(v) for v in (constraints.get('g2b_notice_general') or {}).keys()] or hits
         direct_core_hit = bool(hits) and notice_has_core_topic(m,criteria)
         if direct_core_hit and score < 9:
             score = 9.0
@@ -808,6 +927,21 @@ def rag_filter(notices,criteria):
         m['rag_reason']=f"문서 근거 검색에서 '{h}' 정보가 질문과 가장 가깝게 매칭되었습니다."
         m['ai_summary']=ai_summarize_match(m,criteria)
         matches.append(m)
+    if not matches and contract_condition_only:
+        q=' '.join(str(criteria or '').split())
+        matches.append({
+            'source':'g2b','source_id':'g2b-structured-shortcut-'+str(abs(hash(q)))[:12],
+            'title':f'나라장터 원문 검색 바로가기: {q}',
+            'url':'https://www.g2b.go.kr/search.do?keyword='+urllib.parse.quote(q),
+            'source_name':'나라장터 G2B','source_kind':'조달/입찰','organization':'조달청','category':'조달/입찰',
+            'summary':'자동 수집 후보 안에서는 해당 구조화 조건과 정확히 일치하는 공고를 확인하지 못했습니다. 조건 자체는 인식했으며, 나라장터 원문 검색에서 계약·입찰 세부 필드를 확인해 주세요.',
+            'score':8.0,'hits':(constraints.get('contract_method') or []) + [str(v) for v in (constraints.get('g2b_notice_general') or {}).keys()],
+            'chunks':[{'label':'원문 확인','text':'구조화 조건 인식 완료. 나라장터 원문에서 최종 공고 필드를 확인하세요.','score':8.0}],
+            'label':'확인 필요','is_search_shortcut':True,
+            'fit_judgment':{'verdict':'원문확인','score':0,'reasons':['수집 후보 내 정확 일치 0건'], 'risks':['나라장터 원문 세부 필드 확인 필요']},
+            'rag_reason':'구조화 조건은 인식했지만 현재 수집 후보에서 정확 일치 항목이 없어 원문 검색 바로가기를 제공합니다.',
+            'ai_summary':'현재 수집 후보에는 정확 일치 공고가 없습니다. 원문 검색에서 최종 조건을 확인하세요.',
+        })
     matches.sort(key=lambda x:((x.get('deadline_status') or {}).get('sort',1), -x['score'], x.get('display_deadline') or '9999-99-99'))
     return {'terms':qterms,'constraints':constraints,'matches':matches,'ai_summary':ai_summarize_results(matches,criteria),'rag_engine':{'vector_db':'in_memory_tfidf_cosine','chunking':'notice_field_chunks','embedding':'tfidf_hash_embedding','rerank':'keyword_boosted_cosine','hard_filters':constraints}}
 

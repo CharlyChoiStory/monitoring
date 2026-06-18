@@ -5,6 +5,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('web_app', ROOT / 'scripts' / 'web_app.py')
 web_app = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(web_app)
+SPEC_PHASE3 = importlib.util.spec_from_file_location('web_app_phase3', ROOT / 'scripts' / 'web_app_phase3.py')
+web_app_phase3 = importlib.util.module_from_spec(SPEC_PHASE3)
+SPEC_PHASE3.loader.exec_module(web_app_phase3)
 
 
 def test_index_ui_uses_linear_source_list_and_requested_labels():
@@ -217,6 +220,66 @@ def test_amount_constraint_is_numeric_filter_not_keyword_match():
     result = web_app.rag_filter(notices, 'ai 관련 8천만원 미만 사업을 찾아줘')
     titles = [m['title'] for m in result['matches']]
     assert titles == ['AI 자동화 바우처 지원사업']
+
+
+def test_g2b_contract_method_constraint_filters_procurement_notices():
+    constraints = web_app.parse_query_constraints('나라장터에서 계약방법이 일반경쟁인 사업을 찾아줘')
+    assert constraints['contract_method'] == ['일반경쟁']
+
+    notices = [
+        {
+            'title': 'AI 시스템 구축 용역',
+            'source': 'g2b',
+            'source_name': '나라장터 G2B',
+            'summary': '공고일반 계약방법 일반경쟁 총액계약 전자입찰',
+            'search_text': '공고일반 계약방법 일반경쟁 입찰방식 전자입찰 낙찰방법 적격심사',
+        },
+        {
+            'title': '청주공고 시설센터 구축공사',
+            'source': 'g2b',
+            'source_name': '나라장터 G2B',
+            'summary': '공고일반 계약방법 제한경쟁 총액계약 전자입찰',
+            'search_text': '계약방법 제한경쟁 입찰방식 전자입찰 낙찰방법 적격심사',
+        },
+    ]
+    result = web_app.rag_filter(notices, '나라장터에서 계약방법이 일반경쟁인 사업을 찾아줘')
+    assert [m['title'] for m in result['matches']] == ['AI 시스템 구축 용역']
+
+
+def test_g2b_notice_general_fields_become_natural_language_filters():
+    notices = [
+        {
+            'title': '청주공고 시설센터 구축공사',
+            'source': 'g2b',
+            'source_name': '나라장터 G2B',
+            'summary': '공고일반 입찰방식 전자입찰 낙찰방법 적격심사제 계약방법 제한경쟁 계약구분 총액계약 국제입찰구분 국내입찰 재입찰여부 허용 수요기관 청주교육지원청재무관 WTO품목번호 건설공사 공사현장 충청북도 청주시 공사기간 120일 상생결제여부 아니오',
+            'search_text': '입찰방식 전자입찰 낙찰방법 적격심사제 계약방법 제한경쟁 계약구분 총액계약 국제입찰구분 국내입찰 재입찰여부 허용 수요기관 청주교육지원청재무관 WTO품목번호 건설공사 공사현장 충청북도 청주시 공사기간 120일 상생결제여부 아니오',
+        },
+        {
+            'title': 'AI 관제센터 일반경쟁 용역',
+            'source': 'g2b',
+            'source_name': '나라장터 G2B',
+            'summary': '공고일반 입찰방식 수기입찰 낙찰방법 협상에의한계약 계약방법 일반경쟁 계약구분 단가계약 국제입찰구분 국제입찰 재입찰여부 불허 수요기관 서울특별시 WTO품목번호 정보통신용역 공사현장 서울특별시 공사기간 30일 상생결제여부 예',
+            'search_text': '입찰방식 수기입찰 낙찰방법 협상 계약방법 일반경쟁 계약구분 단가계약 국제입찰 재입찰 불허 수요기관 서울특별시 정보통신용역 공사현장 서울 공사기간 30일 상생결제 예',
+        },
+    ]
+
+    cases = [
+        ('나라장터에서 입찰방식이 전자입찰인 공고 찾아줘', 'bid_method', ['전자입찰'], ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 낙찰방법이 적격심사제인 공고 찾아줘', 'award_method', ['적격심사제'], ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 계약구분이 총액계약인 공고 찾아줘', 'contract_type', ['총액계약'], ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 국내입찰인 건설공사 찾아줘', 'international_bid', ['국내입찰'], ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 재입찰 허용되는 공고 찾아줘', 'rebid_allowed', ['허용'], ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 수요기관이 청주교육지원청인 공고 찾아줘', 'demand_agency', ['청주교육지원청'], ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 공사현장이 충청북도 청주시인 공고 찾아줘', 'work_site', ['충청북도 청주시'], ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 공사기간 100일 이상인 공고 찾아줘', 'work_period_days', {'op': 'gte', 'value': 100}, ['청주공고 시설센터 구축공사']),
+        ('나라장터에서 상생결제여부가 아니오인 공고 찾아줘', 'winwin_payment', ['아니오'], ['청주공고 시설센터 구축공사']),
+    ]
+    for query, key, expected_constraint, expected_titles in cases:
+        constraints = web_app.parse_query_constraints(query)
+        assert constraints['g2b_notice_general'][key] == expected_constraint
+        result = web_app.rag_filter(notices, query)
+        assert [m['title'] for m in result['matches']] == expected_titles
 
 
 def test_result_ui_shows_required_field_labels_for_ordered_alert_service():
@@ -452,6 +515,34 @@ def test_infer_sources_routes_named_kstartup_query_to_kstartup_only():
     sources, reason = web_app.infer_sources_from_query('K-Startup 초기창업패키지 AI 공고 찾아줘')
     assert sources == ['kstartup']
     assert '특정 사이트' in reason
+
+
+def test_source_name_synonyms_route_to_expected_sites():
+    cases = [
+        ('중소벤처기업부 지원사업을 찾아줘', ['bizinfo']),
+        ('기업 마당 공고 중 AI 지원사업 알려줘', ['bizinfo']),
+        ('창업진흥원 창업지원 포털에서 사회적기업 창업 공고 찾아줘', ['kstartup']),
+        ('나라장터 국가 종합전자 조달에서 AI 발주 찾아줘', ['g2b']),
+        ('조달청 나라 장터 공공조달 정보 찾아줘', ['g2b']),
+    ]
+    for query, expected in cases:
+        sources, reason = web_app.infer_sources_from_query(query)
+        assert sources == expected, query
+        assert '특정 사이트' in reason or '조달' in reason or '나라장터' in reason
+
+
+def test_phase3_explicit_source_filter_understands_source_synonyms():
+    cases = [
+        ('중소 벤처 기업부 지원사업', 'bizinfo'),
+        ('기업 마당 AI 바우처', 'bizinfo'),
+        ('창업지원포털 초기창업패키지', 'kstartup'),
+        ('창업진흥원 K Startup 공고', 'kstartup'),
+        ('국가종합전자조달 AI 용역', 'g2b'),
+        ('나라 장터 조달청 발주', 'g2b'),
+    ]
+    for query, expected in cases:
+        filters = web_app_phase3.explicit_source_filter(query)
+        assert filters.get('source') == expected, query
 
 
 def test_g2b_ai_procurement_query_filters_out_irrelevant_procurement_results():

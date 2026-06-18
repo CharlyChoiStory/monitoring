@@ -145,6 +145,20 @@ def list_watches(con: sqlite3.Connection, active_only: bool = False) -> list[dic
     return [_row_dict(r) for r in con.execute(sql).fetchall()]  # type: ignore[misc]
 
 
+def delete_watch(con: sqlite3.Connection, watch_id: int) -> bool:
+    """Delete one saved alert and its preview/delivery history."""
+    init_phase4_tables(con)
+    exists = con.execute('SELECT id FROM watches WHERE id=?', (watch_id,)).fetchone()
+    if not exists:
+        return False
+    con.execute('DELETE FROM notification_items WHERE watch_id=?', (watch_id,))
+    con.execute('DELETE FROM notifications WHERE watch_id=?', (watch_id,))
+    con.execute('DELETE FROM watch_runs WHERE watch_id=?', (watch_id,))
+    con.execute('DELETE FROM watches WHERE id=?', (watch_id,))
+    con.commit()
+    return True
+
+
 def _notice_title(con: sqlite3.Connection, notice_id: int) -> str:
     n = phase3_db.get_notice(con, notice_id) or {}
     return n.get('title') or f'notice #{notice_id}'

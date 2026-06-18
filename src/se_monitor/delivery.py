@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import html
 import os
+import re
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -83,6 +85,37 @@ def _email_config(recipients_override: str | None = None) -> dict[str, Any]:
     }
 
 
+def _body_to_html(body: str) -> str:
+    """Render a conservative HTML alternative for email clients.
+
+    The plain-text body remains the source of truth, but HTML anchors make
+    briefing source links clickable even when long URLs would be wrapped by
+    mail clients. Supports Markdown links and bare http(s) URLs.
+    """
+    link_pattern = re.compile(r'\[([^\]]+)\]\((https?://[^\s)]+)\)|(https?://[^\s<]+)')
+    out: list[str] = []
+    pos = 0
+    for m in link_pattern.finditer(body):
+        out.append(html.escape(body[pos:m.start()]))
+        if m.group(2):
+            label = html.escape(m.group(1))
+            url = html.escape(m.group(2), quote=True)
+        else:
+            raw = m.group(3).rstrip('.,，。)')
+            trailing = m.group(3)[len(raw):]
+            label = html.escape(raw)
+            url = html.escape(raw, quote=True)
+            out.append(f'<a href="{url}">{label}</a>')
+            out.append(html.escape(trailing))
+            pos = m.end()
+            continue
+        out.append(f'<a href="{url}">{label}</a>')
+        pos = m.end()
+    out.append(html.escape(body[pos:]))
+    rendered = ''.join(out).replace('\n', '<br>\n')
+    return f'<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;line-height:1.55;white-space:normal">{rendered}</body></html>'
+
+
 def send_email(subject: str, body: str, *, recipients: str | None = None, smtp_factory=None) -> dict[str, Any]:
     cfg = _email_config(recipients_override=recipients)
     msg = EmailMessage()
@@ -90,6 +123,7 @@ def send_email(subject: str, body: str, *, recipients: str | None = None, smtp_f
     msg['From'] = cfg['sender']
     msg['To'] = ', '.join(cfg['recipients'])
     msg.set_content(body)
+    msg.add_alternative(_body_to_html(body), subtype='html')
 
     smtp_cls = smtp_factory or (smtplib.SMTP_SSL if cfg['ssl'] else smtplib.SMTP)
     try:
